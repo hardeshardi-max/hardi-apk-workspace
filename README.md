@@ -1,2 +1,3 @@
-# hardi-apk-workspace
-Workspace build APK oleh Lucky APK Builder (GitHub Actions)
+# Game sepak bola tunanetra karir mod
+
+Dibangun otomatis menggunakan Lucky APK Builder & GitHub Actions.
