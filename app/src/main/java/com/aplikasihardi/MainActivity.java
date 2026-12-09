@@ -110,6 +110,7 @@ public class MainActivity extends Activity {
     // Audio SFX
     static final int SR = 22050;
     private final Map<String, short[]> sfxMap = new HashMap<>();
+    private final Set<AudioTrack> activeSfxTracks = Collections.synchronizedSet(new HashSet<>());
     private AudioTrack crowdTrack;
     private float crowdBase = 0.16f;
 
@@ -138,6 +139,7 @@ public class MainActivity extends Activity {
         matchOn = false;
         h.removeCallbacksAndMessages(null);
         stopCrowd();
+        stopAllSfx();
         if (tts != null) { tts.stop(); tts.shutdown(); }
     }
 
@@ -160,7 +162,7 @@ public class MainActivity extends Activity {
             if (!triedFallback) {
                 triedFallback = true;
                 try { tts.shutdown(); } catch (Exception ignored) { }
-                tts = new TextToSpeech(this, this::onTtsInit); // mesin TTS bawaan perangkat
+                tts = new TextToSpeech(this, this::onTtsInit);
             }
             return;
         }
@@ -555,13 +557,13 @@ public class MainActivity extends Activity {
         btn("Keluar pertandingan", () -> {
             long n = System.currentTimeMillis();
             if (n - exitConfirmTime < 5000) {
-                matchOn = false; stopCrowd(); showHub();
+                matchOn = false; stopCrowd(); stopAllSfx(); showHub();
                 say("Anda keluar dari pertandingan. Hasil tidak dihitung.", true, false, null);
             } else { exitConfirmTime = n; speakAside("Pilih keluar sekali lagi dalam lima detik untuk keluar."); }
         });
 
         startCrowd();
-        sfx("whistle", 0f, 0, 0.6f);
+        sfx("whistle", 0f, 0, 0.65f);
         String intro = "Selamat datang di stadion! " + home.name + " menjamu " + away.name + ". "
                 + lineupText(home) + " Pertandingan akan segera dimulai.";
         say(intro, true, false, () -> {
@@ -682,7 +684,7 @@ public class MainActivity extends Activity {
         if (r < 0.09) return pre + foul(T, D, pan);
         if (r < 0.15) {
             Player p = pick(T, new double[]{0, 0.2, 1, 3});
-            sfx("whistle", pan, 250, 0.8f);
+            sfx("whistle", pan, 250, 0.85f);
             return pre + p.name + " dari " + T.name + " terjebak offside. Peluit wasit dibunyikan, serangan dibatalkan.";
         }
 
@@ -694,17 +696,17 @@ public class MainActivity extends Activity {
         if (rnd.nextDouble() >= pc) {
             int v = rnd.nextInt(3);
             if (v == 0) {
-                sfx("pass", pan * 0.5f, 0, 1f); sfx("tackle", pan, 450, 1f);
+                sfx("pass", pan * 0.5f, 0, 0.9f); sfx("tackle", pan, 420, 1f);
                 return pre + a.name + " mengoper bola ke " + b.name + ", tapi umpan dipotong " + d.name + " dari " + D.name + ".";
             } else if (v == 1) {
-                sfx("bounce", pan * 0.5f, 0, 1f); sfx("tackle", pan, 500, 1f);
+                sfx("bounce", pan * 0.5f, 0, 0.95f); sfx("tackle", pan, 480, 1f);
                 return pre + a.name + " menggiring bola, namun dihadang tekel bersih " + d.name + ".";
             } else {
-                sfx("pass", pan * 0.6f, 0, 1f); sfx("pass", pan * 0.3f, 450, 1f);
+                sfx("pass", pan * 0.6f, 0, 0.9f); sfx("bounce", pan * 0.3f, 380, 0.85f);
                 return pre + "Serangan " + T.name + " kandas. Bola jatuh ke kaki " + d.name + ".";
             }
         }
-        sfx("pass", pan * 0.4f, 0, 1f); sfx("pass", pan * 0.8f, 500, 1f);
+        sfx("pass", pan * 0.4f, 0, 0.9f); sfx("pass", pan * 0.8f, 450, 0.95f);
         crowdBoost(0.28f, 2500);
         String s = pre + a.name + " mengoper ke " + b.name + ". " + pickOf(BUILD) + " ";
         return s + shot(T, D, pan);
@@ -715,29 +717,29 @@ public class MainActivity extends Activity {
         Player gk = keeper(D);
         int gkr = gk != null ? gk.rating : 20;
         String st = pickOf(SHOT);
-        sfx("kick", pan, 700, 1f);
+        sfx("kick", pan, 650, 1f);
         String s = sh.name + " melepaskan " + st + "! ";
         double onT = clamp(0.45 + (sh.rating - 60) / 150.0, 0.25, 0.75);
         if (rnd.nextDouble() > onT) {
             double q = rnd.nextDouble();
-            sfx("groan", 0f, 1100, 0.6f);
-            if (q < 0.25) { sfx("post", pan, 1000, 1f); return s + "Membentur tiang gawang! Hampir saja!"; }
+            sfx("groan", 0f, 1100, 0.65f);
+            if (q < 0.25) { sfx("post", pan, 950, 1f); return s + "Membentur tiang gawang! Hampir saja!"; }
             if (q < 0.65) return s + "Bola melebar tipis di sisi gawang.";
             return s + "Bola melambung di atas mistar.";
         }
         double pg = clamp(0.32 + (sh.rating - gkr) / 160.0, 0.12, 0.65);
         if (rnd.nextDouble() < pg) {
             Player as = rnd.nextDouble() < 0.6 ? pickOther(T, sh) : null;
-            return s + goal(T, sh, as, "mencetak gol lewat " + st, pan, 1000);
+            return s + goal(T, sh, as, "mencetak gol lewat " + st, pan, 900);
         }
-        sfx("save", pan, 1050, 1f);
+        sfx("save", pan, 1000, 1f);
         s += gkName(D) + " menepis bola dengan gemilang! ";
         if (rnd.nextDouble() < 0.35) {
             s += "Bola hasil tepisan menjadi tendangan sudut. ";
-            sfx("whistle", pan, 2500, 0.5f);
+            sfx("whistle", pan, 2400, 0.55f);
             if (rnd.nextDouble() < 0.15) {
                 Player hd = pick(T, new double[]{0, 2, 1, 2});
-                return s + goal(T, hd, null, "menyundul bola hasil tendangan sudut masuk ke gawang", pan, 3200);
+                return s + goal(T, hd, null, "menyundul bola hasil tendangan sudut masuk ke gawang", pan, 3100);
             }
             s += "Tendangan sudut berhasil dihalau pemain bertahan.";
         }
@@ -756,9 +758,9 @@ public class MainActivity extends Activity {
         sc.goals++;
         if (u) scorersThisMatch.add(sc);
         evExcited = true;
-        sfx("net", pan, delay + 250, 1f);
-        if (u) { sfx("cheer", 0f, delay + 400, 1f); crowdBoost(0.6f, 5000); }
-        else { sfx("groan", 0f, delay + 400, 0.9f); crowdBoost(0.3f, 3500); }
+        sfx("goal", pan, delay + 150, 1f);
+        if (u) { crowdBoost(0.6f, 5000); }
+        else { sfx("groan", 0f, delay + 450, 0.85f); crowdBoost(0.3f, 3500); }
         updateScore();
         return (u ? "GOOOOL! GOOOOL untuk " + T.name + "! " : "Gol. " + T.name + " mencetak gol. ")
                 + sc.name + " " + how + ". "
@@ -926,7 +928,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    // ====================================================== AUDIO: SINTESIS EFEK SUARA
+    // ====================================================== AUDIO: SINTESIS EFEK SUARA (REALISTIS)
     private int n(double sec) { return (int) (sec * SR); }
 
     private float[] noise(int len) {
@@ -941,6 +943,23 @@ public class MainActivity extends Activity {
         return x;
     }
 
+    private float[] hp(float[] x, float a) {
+        float y = 0, prevX = 0;
+        for (int i = 0; i < x.length; i++) {
+            y = a * (y + x[i] - prevX);
+            prevX = x[i];
+            x[i] = y;
+        }
+        return x;
+    }
+
+    /** Bandpass sederhana lewat kombinasi lowpass + highpass. */
+    private float[] bp(float[] x, float lpAlpha, float hpAlpha) {
+        float[] copy = Arrays.copyOf(x, x.length);
+        lp(copy, lpAlpha);
+        return hp(copy, hpAlpha);
+    }
+
     private float[] sil(double sec) { return new float[n(sec)]; }
 
     private float[] cat(float[]... parts) {
@@ -948,6 +967,13 @@ public class MainActivity extends Activity {
         float[] o = new float[tot]; int k = 0;
         for (float[] p : parts) { System.arraycopy(p, 0, o, k, p.length); k += p.length; }
         return o;
+    }
+
+    private float[] mixAdd(float[] base, float[] add, int offset, float gain) {
+        for (int i = 0; i < add.length && offset + i < base.length; i++) {
+            if (offset + i >= 0) base[offset + i] += add[i] * gain;
+        }
+        return base;
     }
 
     private short[] pcm(float[] x, float gain) {
@@ -959,112 +985,230 @@ public class MainActivity extends Activity {
         return s;
     }
 
+    /** Peluit wasit realistis: getaran pea (35 Hz), harmonik ganda, dan aliran udara. */
     private float[] whistleF(double dur) {
-        int N = n(dur); float[] x = new float[N]; double ph = 0;
+        int N = n(dur);
+        float[] x = new float[N];
+        float[] air = bp(noise(N), 0.45f, 0.78f);
+        double ph1 = 0, ph2 = 0;
         for (int i = 0; i < N; i++) {
             double t = i / (double) SR;
-            double f = 2850 * (1 + 0.025 * Math.sin(2 * Math.PI * 28 * t));
-            ph += 2 * Math.PI * f / SR;
-            double e = Math.min(1, t / 0.02) * Math.min(1, (dur - t) / 0.06);
-            x[i] = (float) ((0.55 * Math.sin(ph) + 0.2 * Math.sin(2 * ph) + 0.08 * (rnd.nextDouble() * 2 - 1)) * e);
+            double pea = 1.0 + 0.035 * Math.sin(2 * Math.PI * 35.5 * t + 0.4 * Math.sin(2 * Math.PI * 4.2 * t));
+            double f1 = 2780 * pea;
+            double f2 = 4190 * pea;
+            ph1 += 2 * Math.PI * f1 / SR;
+            ph2 += 2 * Math.PI * f2 / SR;
+            double atk = Math.min(1.0, t / 0.015);
+            double rel = Math.min(1.0, (dur - t) / 0.055);
+            double env = Math.max(0.0, atk * rel);
+            double tone = 0.62 * Math.sin(ph1) + 0.16 * Math.sin(ph2) + 0.08 * Math.sin(2 * ph1);
+            x[i] = (float) ((tone + 0.14 * air[i]) * env);
         }
         return x;
     }
 
-    private float[] thump(double dur, double f0, double f1, double decay) {
-        int N = n(dur); float[] x = new float[N]; double ph = 0;
+    /** Tendangan bola: dentuman sub-bass, sentakan kulit bola, dan desis udara. */
+    private float[] kickF(double dur, double startFreq, double endFreq, double snapGain) {
+        int N = n(dur);
+        float[] x = new float[N];
+        float[] whoosh = bp(noise(N), 0.35f, 0.75f);
+        double ph = 0;
         for (int i = 0; i < N; i++) {
             double t = i / (double) SR;
-            double f = f0 * Math.exp(-t * 20) + f1;
+            double f = endFreq + (startFreq - endFreq) * Math.exp(-t * 28.0);
             ph += 2 * Math.PI * f / SR;
-            x[i] = (float) (0.9 * Math.sin(ph) * Math.exp(-t * decay) + 0.35 * (rnd.nextDouble() * 2 - 1) * Math.exp(-t * 70));
+            double body = Math.sin(ph) * Math.exp(-t * 17.0);
+            double snap = Math.sin(2 * Math.PI * (950 + 400 * Math.exp(-t * 90)) * t) * Math.exp(-t * 85.0) * snapGain;
+            double airEnv = Math.sin(Math.min(Math.PI, t / (dur * 0.65) * Math.PI)) * Math.exp(-t * 12.0) * 0.45;
+            x[i] = (float) (0.85 * body + snap + whoosh[i] * airEnv);
         }
         return x;
+    }
+
+    /** Suara bola memantul di rumput/lapangan: beberapa pantulan makin pelan & cepat. */
+    private float[] ballBounceF() {
+        int N = n(0.48);
+        float[] out = new float[N];
+        float[] turf = bp(noise(N), 0.25f, 0.65f);
+        double[] times = {0.0, 0.15, 0.27, 0.36, 0.42};
+        double[] amps = {0.95, 0.58, 0.34, 0.19, 0.10};
+        double[] baseF = {145.0, 175.0, 210.0, 250.0, 290.0};
+
+        for (int b = 0; b < times.length; b++) {
+            int startIdx = n(times[b]);
+            int win = n(0.11);
+            double ph = 0;
+            for (int i = 0; i < win && startIdx + i < N; i++) {
+                double t = i / (double) SR;
+                double freq = baseF[b] + 65.0 * Math.exp(-t * 55.0);
+                ph += 2 * Math.PI * freq / SR;
+                double thud = Math.sin(ph) * Math.exp(-t * 42.0);
+                double grass = turf[startIdx + i] * Math.exp(-t * 55.0) * 0.35;
+                out[startIdx + i] += (float) ((thud + grass) * amps[b]);
+            }
+        }
+        return out;
+    }
+
+    /** Suara jatuh / tekel ke lapangan: benturan badan + gesekan rumput/tanah. */
+    private float[] fallF(double dur, double impactGain, double slideGain) {
+        int N = n(dur);
+        float[] out = new float[N];
+        float[] rawNoise = noise(N);
+        float[] grassSlide = bp(rawNoise, 0.22f, 0.72f);
+        float[] lowBody = lp(Arrays.copyOf(rawNoise, N), 0.08f);
+        double ph = 0;
+
+        for (int i = 0; i < N; i++) {
+            double t = i / (double) SR;
+            double f = 52.0 + 68.0 * Math.exp(-t * 24.0);
+            ph += 2 * Math.PI * f / SR;
+            double thump = Math.sin(ph) * Math.exp(-t * 14.0) * impactGain;
+            double body = lowBody[i] * Math.exp(-t * 10.0) * 1.4 * impactGain;
+
+            double slideEnv = 0.0;
+            if (t > 0.03) {
+                double st = t - 0.03;
+                slideEnv = Math.min(1.0, st / 0.04) * Math.exp(-st * 7.5) * slideGain;
+            }
+            out[i] = (float) (thump + body + grassSlide[i] * slideEnv * 2.2);
+        }
+        return out;
+    }
+
+    /** Desiran jaring gawang saat bola bersarang. */
+    private float[] netRippleF(double dur) {
+        int N = n(dur);
+        float[] out = new float[N];
+        float[] meshNoise = bp(noise(N), 0.32f, 0.80f);
+        for (int i = 0; i < N; i++) {
+            double t = i / (double) SR;
+            double flutter = 0.55 + 0.45 * Math.sin(2 * Math.PI * 22.0 * t + 1.5 * Math.sin(2 * Math.PI * 6.5 * t));
+            double env = Math.min(1.0, t / 0.025) * Math.exp(-t * 3.8);
+            double cordTone = 0.14 * Math.sin(2 * Math.PI * (240 + 45 * Math.sin(2 * Math.PI * 11 * t)) * t) * Math.exp(-t * 7.0);
+            out[i] = (float) ((meshNoise[i] * 1.8 * flutter + cordTone) * env);
+        }
+        return out;
+    }
+
+    /** Sorak penonton stadion yang hidup (suara ramai berlapis & dinamika gelombang). */
+    private float[] crowdRoarF(double dur, boolean goalCheer) {
+        int N = n(dur);
+        float[] out = new float[N];
+        float[] baseNoise = noise(N);
+
+        float[] lowRoar = lp(Arrays.copyOf(baseNoise, N), goalCheer ? 0.09f : 0.06f);
+        float[] midCrowd = bp(baseNoise, goalCheer ? 0.20f : 0.14f, 0.88f);
+        float[] highChatter = bp(noise(N), 0.34f, 0.94f);
+
+        for (int i = 0; i < N; i++) {
+            double t = i / (double) SR;
+            double waveSlow = 0.72 + 0.28 * Math.sin(2 * Math.PI * 0.45 * t + 0.6 * Math.sin(2 * Math.PI * 0.13 * t));
+            double waveFast = 0.80 + 0.20 * Math.sin(2 * Math.PI * (goalCheer ? 5.2 : 2.1) * t);
+
+            double env;
+            if (goalCheer) {
+                double atk = Math.min(1.0, t / 0.22);
+                double rel = t < 1.8 ? 1.0 : Math.exp(-(t - 1.8) * 0.75);
+                env = atk * rel;
+            } else {
+                env = 1.0;
+            }
+
+            double chant = 0.0;
+            if (goalCheer) {
+                chant = 0.07 * Math.sin(2 * Math.PI * (310 + 35 * Math.sin(2 * Math.PI * 3.8 * t)) * t)
+                      + 0.05 * Math.sin(2 * Math.PI * (495 + 50 * Math.sin(2 * Math.PI * 4.5 * t)) * t);
+            }
+
+            double sample = (lowRoar[i] * 2.6 + midCrowd[i] * 2.1 + highChatter[i] * 1.1 + chant) * waveSlow * waveFast * env;
+            out[i] = (float) sample;
+        }
+        return out;
     }
 
     private void initSounds() {
-        // peluit
-        sfxMap.put("kickoff", pcm(whistleF(0.8), 0.8f));
-        sfxMap.put("whistle", pcm(whistleF(0.45), 0.8f));
-        sfxMap.put("half", pcm(cat(whistleF(0.5), sil(0.15), whistleF(0.5)), 0.8f));
-        sfxMap.put("full", pcm(cat(whistleF(0.5), sil(0.15), whistleF(0.5), sil(0.15), whistleF(0.9)), 0.8f));
+        sfxMap.clear();
 
-        // tendangan, operan, tekel
-        sfxMap.put("kick", pcm(thump(0.25, 140, 55, 16), 0.9f));
+        // Peluit wasit
+        sfxMap.put("kickoff", pcm(whistleF(0.85), 0.85f));
+        sfxMap.put("whistle", pcm(whistleF(0.45), 0.85f));
+        sfxMap.put("half", pcm(cat(whistleF(0.48), sil(0.14), whistleF(0.52)), 0.85f));
+        sfxMap.put("full", pcm(cat(whistleF(0.45), sil(0.14), whistleF(0.45), sil(0.14), whistleF(0.95)), 0.85f));
 
-        int N = n(0.14); float[] p = lp(noise(N), 0.35f);
-        for (int i = 0; i < N; i++) { double t = i / (double) SR;
-            p[i] = (float) (p[i] * 2.0 * Math.exp(-t * 45) + 0.4 * Math.sin(2 * Math.PI * 220 * t) * Math.exp(-t * 40)); }
-        sfxMap.put("pass", pcm(p, 0.7f));
+        // Tendangan, operan, pantulan bola, jatuh/tekel
+        sfxMap.put("kick", pcm(kickF(0.32, 165.0, 48.0, 0.75), 0.95f));
+        sfxMap.put("pass", pcm(kickF(0.20, 195.0, 72.0, 0.55), 0.80f));
+        sfxMap.put("bounce", pcm(ballBounceF(), 0.88f));
+        sfxMap.put("tackle", pcm(fallF(0.45, 0.95, 0.85), 0.95f));
 
-        N = n(0.22); float[] tk = lp(noise(N), 0.3f);
-        for (int i = 0; i < N; i++) { double t = i / (double) SR;
-            tk[i] = (float) (tk[i] * 2.5 * Math.exp(-t * 22) + 0.6 * Math.sin(2 * Math.PI * 90 * t) * Math.exp(-t * 18)); }
-        sfxMap.put("tackle", pcm(tk, 0.9f));
+        // Gol (tendangan + desiran jaring + sorak penonton)
+        int goalLen = n(4.6);
+        float[] goalMix = new float[goalLen];
+        mixAdd(goalMix, kickF(0.28, 150.0, 45.0, 0.7), 0, 0.85f);
+        mixAdd(goalMix, netRippleF(1.25), n(0.10), 0.95f);
+        mixAdd(goalMix, crowdRoarF(4.4, true), n(0.15), 0.95f);
+        sfxMap.put("goal", pcm(goalMix, 1.0f));
 
-        N = n(0.25); float[] bn = new float[N];
-        double[] bt = {0, 0.09, 0.16}, ba = {0.8, 0.5, 0.25};
-        for (int i = 0; i < N; i++) { double t = i / (double) SR; double v = 0;
-            for (int k = 0; k < 3; k++) if (t >= bt[k]) v += ba[k] * Math.sin(2 * Math.PI * 180 * (t - bt[k])) * Math.exp(-(t - bt[k]) * 45);
-            bn[i] = (float) v; }
-        sfxMap.put("bounce", pcm(bn, 0.7f));
+        sfxMap.put("net", pcm(netRippleF(0.95), 0.92f));
 
-        // jaring, tiang, tepisan kiper
-        N = n(0.7); float[] r = noise(N); float[] nt = new float[N];
-        for (int i = 1; i < N; i++) { double t = i / (double) SR;
-            double e = t < 0.04 ? t / 0.04 : Math.exp(-(t - 0.04) * 6);
-            nt[i] = (float) ((r[i] - r[i - 1]) * 0.5 * e); }
-        sfxMap.put("net", pcm(nt, 0.9f));
+        // Tiang gawang & tepisan kiper
+        int postN = n(1.05);
+        float[] ps = new float[postN];
+        for (int i = 0; i < postN; i++) {
+            double t = i / (double) SR;
+            double clang = 0.55 * Math.sin(2 * Math.PI * 785 * t)
+                         + 0.32 * Math.sin(2 * Math.PI * 1580 * t)
+                         + 0.18 * Math.sin(2 * Math.PI * 2410 * t);
+            ps[i] = (float) (clang * Math.exp(-t * 5.8));
+        }
+        sfxMap.put("post", pcm(ps, 0.92f));
+        sfxMap.put("save", pcm(fallF(0.36, 0.80, 0.65), 0.90f));
 
-        N = n(1.0); float[] ps = new float[N];
-        for (int i = 0; i < N; i++) { double t = i / (double) SR;
-            ps[i] = (float) ((Math.sin(2 * Math.PI * 820 * t) + 0.5 * Math.sin(2 * Math.PI * 1640 * t)
-                    + 0.3 * Math.sin(2 * Math.PI * 2460 * t)) * Math.exp(-t * 6) * 0.6
-                    + (rnd.nextDouble() * 2 - 1) * Math.exp(-t * 200) * 0.5); }
-        sfxMap.put("post", pcm(ps, 0.9f));
-
-        N = n(0.2); float[] sv = lp(noise(N), 0.5f);
-        for (int i = 0; i < N; i++) { double t = i / (double) SR;
-            sv[i] = (float) (sv[i] * 2.5 * Math.exp(-t * 30) + 0.5 * Math.sin(2 * Math.PI * 300 * t) * Math.exp(-t * 35)); }
-        sfxMap.put("save", pcm(sv, 0.9f));
-
-        // kartu & drum penalti
+        // Kartu & drum penalti
         float[] beep = new float[n(0.15)];
-        for (int i = 0; i < beep.length; i++) { double t = i / (double) SR;
-            beep[i] = (float) (Math.sin(2 * Math.PI * 1200 * t) * Math.min(1, Math.min(t / 0.01, (0.15 - t) / 0.02))); }
-        sfxMap.put("card", pcm(cat(beep, sil(0.08), beep), 0.6f));
+        for (int i = 0; i < beep.length; i++) {
+            double t = i / (double) SR;
+            beep[i] = (float) (Math.sin(2 * Math.PI * 1240 * t) * Math.min(1, Math.min(t / 0.01, (0.15 - t) / 0.02)));
+        }
+        sfxMap.put("card", pcm(cat(beep, sil(0.08), beep), 0.65f));
 
-        N = n(1.6); float[] dr = new float[N];
-        for (int k = 0; k < 4; k++) { int off = n(0.4 * k);
-            for (int i = 0; off + i < N && i < n(0.35); i++) { double t = i / (double) SR;
-                dr[off + i] += (float) (Math.sin(2 * Math.PI * 65 * t) * Math.exp(-t * 9)); } }
-        sfxMap.put("drum", pcm(dr, 0.9f));
+        int drN = n(1.6);
+        float[] dr = new float[drN];
+        for (int k = 0; k < 4; k++) {
+            int off = n(0.4 * k);
+            for (int i = 0; off + i < drN && i < n(0.35); i++) {
+                double t = i / (double) SR;
+                dr[off + i] += (float) (Math.sin(2 * Math.PI * 64 * t) * Math.exp(-t * 8.5));
+            }
+        }
+        sfxMap.put("drum", pcm(dr, 0.90f));
 
-        // sorak gol
-        N = n(4.5); float[] ch = lp(noise(N), 0.18f);
-        for (int i = 0; i < N; i++) { double t = i / (double) SR;
-            double env = Math.min(t / 0.5, 1) * (t < 1.5 ? 1 : Math.exp(-(t - 1.5) * 0.9));
-            double mod = 0.7 + 0.3 * Math.sin(2 * Math.PI * 7 * t);
-            double voice = 0.10 * Math.sin(2 * Math.PI * (330 + 40 * Math.sin(2 * Math.PI * 5 * t)) * t)
-                    + 0.07 * Math.sin(2 * Math.PI * (520 + 60 * Math.sin(2 * Math.PI * 4 * t)) * t);
-            ch[i] = (float) ((ch[i] * 3.0 + voice) * env * mod); }
-        sfxMap.put("cheer", pcm(ch, 1.0f));
+        // Sorak gol, reaksi kecewa, dan suasana penonton (loop mulus)
+        sfxMap.put("cheer", pcm(crowdRoarF(4.5, true), 1.0f));
 
-        // "uuuh" kecewa
-        N = n(1.3); float[] gr = lp(noise(N), 0.12f); double ph = 0;
-        for (int i = 0; i < N; i++) { double t = i / (double) SR;
-            ph += 2 * Math.PI * (260 - 90 * t / 1.3) / SR;
-            double env = Math.min(t / 0.2, 1) * Math.exp(-t * 1.4);
-            gr[i] = (float) ((gr[i] * 2.5 + 0.25 * Math.sin(ph)) * env); }
-        sfxMap.put("groan", pcm(gr, 0.9f));
+        int grN = n(1.35);
+        float[] grRaw = bp(noise(grN), 0.14f, 0.72f);
+        float[] gr = new float[grN];
+        double phGr = 0;
+        for (int i = 0; i < grN; i++) {
+            double t = i / (double) SR;
+            phGr += 2 * Math.PI * (245 - 85 * (t / 1.35)) / SR;
+            double env = Math.min(1.0, t / 0.18) * Math.exp(-t * 1.35);
+            gr[i] = (float) ((grRaw[i] * 2.6 + 0.22 * Math.sin(phGr)) * env);
+        }
+        sfxMap.put("groan", pcm(gr, 0.90f));
 
-        // suasana penonton (loop mulus)
-        int L = n(4.0), M = n(0.4);
-        float[] raw = lp(noise(L + M), 0.10f); float[] cr = new float[L];
-        for (int i = 0; i < L + M; i++) { double t = i / (double) SR;
-            raw[i] = (float) (raw[i] * 3.0 * (0.65 + 0.35 * Math.sin(2 * Math.PI * 0.5 * t))); }
+        int L = n(5.0), M = n(0.5);
+        float[] fullCrowd = crowdRoarF(L + M, false);
+        float[] cr = new float[L];
         for (int i = 0; i < L; i++) {
-            if (i < M) { float w = i / (float) M; cr[i] = raw[i] * w + raw[L + i] * (1 - w); } else cr[i] = raw[i];
+            if (i < M) {
+                float w = i / (float) M;
+                cr[i] = fullCrowd[i] * w + fullCrowd[L + i] * (1f - w);
+            } else {
+                cr[i] = fullCrowd[i];
+            }
         }
         sfxMap.put("crowd", pcm(cr, 1.0f));
     }
@@ -1073,7 +1217,10 @@ public class MainActivity extends Activity {
         int len = d.length;
         short[] st = new short[len * 2];
         float l = vol * (pan > 0 ? 1 - pan : 1f), r = vol * (pan < 0 ? 1 + pan : 1f);
-        for (int i = 0; i < len; i++) { st[2 * i] = (short) (d[i] * l); st[2 * i + 1] = (short) (d[i] * r); }
+        for (int i = 0; i < len; i++) {
+            st[2 * i] = (short) Math.max(-32768, Math.min(32767, d[i] * l));
+            st[2 * i + 1] = (short) Math.max(-32768, Math.min(32767, d[i] * r));
+        }
         AudioTrack t = new AudioTrack.Builder()
                 .setAudioAttributes(new AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -1100,9 +1247,24 @@ public class MainActivity extends Activity {
         if (d == null) return;
         try {
             final AudioTrack t = makeTrack(d, pan, vol, false);
+            activeSfxTracks.add(t);
             t.play();
-            h.postDelayed(() -> { try { t.release(); } catch (Exception ignored) { } }, d.length * 1000L / SR + 400);
+            h.postDelayed(() -> {
+                activeSfxTracks.remove(t);
+                try { t.stop(); } catch (Exception ignored) { }
+                try { t.release(); } catch (Exception ignored) { }
+            }, d.length * 1000L / SR + 400);
         } catch (Exception ignored) { }
+    }
+
+    private void stopAllSfx() {
+        synchronized (activeSfxTracks) {
+            for (AudioTrack t : new ArrayList<>(activeSfxTracks)) {
+                try { t.stop(); } catch (Exception ignored) { }
+                try { t.release(); } catch (Exception ignored) { }
+            }
+            activeSfxTracks.clear();
+        }
     }
 
     private void startCrowd() {
