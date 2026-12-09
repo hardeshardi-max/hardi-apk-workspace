@@ -7,7 +7,7 @@ android {
     compileSdk 34
 
     defaultConfig {
-        applicationId "com.hardi.gamesepakbolatun.g78d"
+        applicationId "com.hardi.gamesepakbolatun.k8tp"
         minSdk 24
         targetSdk 34
         versionCode 1
