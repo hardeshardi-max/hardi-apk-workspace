@@ -1,6 +1,6 @@
 package com.gameangkotsimulator;
 
-```java
+java
 package com.nusantara.angkotsimulator;
 
 import android.app.Activity;
@@ -1743,4 +1743,4 @@ public class MainActivity extends Activity {
         if (toneGenerator != null) {
             toneGenerator.release();
         }
-        super.onDestroy();
+        super.onDestroy
