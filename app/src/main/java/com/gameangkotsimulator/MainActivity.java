@@ -1,5 +1,8 @@
 package com.gameangkotsimulator;
 
+```java
+package com.nusantara.angkotsimulator;
+
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.SharedPreferences;
@@ -18,6 +21,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
+import android.speech.tts.Voice;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -35,25 +39,29 @@ import org.json.JSONObject;
 
 import java.text.NumberFormat;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Random;
+import java.util.Set;
 
 /**
  * Angkot Simulator Nusantara - Single-file MainActivity.java (Tanpa Layout XML)
  *
- * Pembaruan Pemutar Sound Full (res/raw + Fallback Sintetis):
- * - Otomatis memindai dan memuat file audio mandiri dari res/raw/ menggunakan
- *   getResources().getIdentifier(...) tanpa error kompilasi walau folder raw masih kosong.
- * - SoundPool untuk efek suara instan (tanpa delay):
- *     suara_mesin_starter, suara_klakson, suara_rem, suara_penumpang_naik,
- *     suara_kiri_bang, suara_koin_ongkos, suara_isi_bensin, suara_servis_bengkel,
- *     suara_mogok_peringatan, suara_naik_level, suara_buka_trayek, suara_setoran_juragan.
- * - MediaPlayer untuk audio latar/looping:
- *     suara_mesin_jalan, suara_suasana_jalan, suara_musik_radio.
- * - Jika file di res/raw/ belum diisi, otomatis memakai audio sintetis bawaan.
+ * Pembaruan Efisiensi Bensin & Fitur Lengkap:
+ * 1. Konsumsi bensin irit & realistis (presisi desimal 0.0 - 100.0%):
+ *    - Gas Maju hanya memakai 0.25%, Mundur 0.15%, Trip Mengemudi 1.2%,
+ *      dan Narik Cepat 1.5% sehingga tahan 55-65+ kali tarikan sebelum peringatan bensin.
+ * 2. Simulasi Mengemudi Interaktif: Gas (Maju), Rem, Mundur (R), Belok Kiri, Belok Kanan,
+ *    dan Perpindahan Gigi Otomatis (P, R, N, D1, D2, D3) sesuai kecepatan.
+ * 3. Sistem Bahaya Lalu Lintas & Tabrakan: jika ada angkot lain di sebelah kiri, wajib
+ *    belok kanan (dan sebaliknya); jika terlambat menghindar maka terjadi tabrakan.
+ * 4. Pemandu & Narator TTS Lengkap: ganti Mesin TTS (Google TTS, Vocalizer, dll)
+ *    sekaligus memilih Voice/Suara spesifik yang terpasang di ponsel (tts.getVoices()).
+ * 5. Pemutar Sound Full (res/raw + Fallback Sintetis) via SoundPool & MediaPlayer.
+ * 6. Save/Load State otomatis (SharedPreferences + JSON) termasuk checkpoint audio.
  */
 public class MainActivity extends Activity {
 
@@ -99,6 +107,11 @@ public class MainActivity extends Activity {
     };
     private static final long[] CAREER_XP_THRESHOLDS = {0, 150, 400, 900, 1800, 3500};
     private static final int JURAGAN_UNLOCK_LEVEL = 3;
+
+    // Status Bahaya Lalu Lintas
+    private static final int HAZARD_NONE = 0;
+    private static final int HAZARD_ANGKOT_LEFT = 1;
+    private static final int HAZARD_ANGKOT_RIGHT = 2;
 
     private static class RouteInfo {
         String id;
@@ -158,7 +171,7 @@ public class MainActivity extends Activity {
     private long money = 50000;
     private long xp = 0;
     private int levelIndex = 0;
-    private int fuel = 100;
+    private double fuel = 100.0; // Presisi desimal agar konsumsi bensin irit & akurat
     private int engineHealth = 100;
     private int tireHealth = 100;
     private int brakeHealth = 100;
@@ -168,8 +181,17 @@ public class MainActivity extends Activity {
     private int passengersInCar = 0;
     private String currentRouteId = "tangerang_cikokol";
 
+    // State Mengemudi, Gigi Otomatis & Bahaya Jalan
+    private int currentSpeedKmh = 0;
+    private boolean isReversing = false;
+    private String currentGear = "P";
+    private int activeHazard = HAZARD_NONE;
+    private int hazardCountdownSec = 0;
+    private int distanceProgress = 0;
+
     // Audio & TTS State
     private String selectedTtsEngine = "";
+    private String selectedTtsVoiceName = "";
     private boolean ttsEnabled = true;
     private boolean sfxEnabled = true;
     private boolean bgmEnabled = true;
@@ -177,7 +199,7 @@ public class MainActivity extends Activity {
     private int lastNarratedCheckpoint = 0;
     private String lastAudioMessage = "Selamat datang di Angkot Simulator Nusantara.";
 
-    // Pemutar Sound Full (SoundPool + MediaPlayer + TTS + Fallback Sintetis)
+    // Pemutar Sound Full
     private SoundPool soundPool;
     private final Map<String, Integer> loadedSfxIds = new HashMap<>();
     private final Map<String, MediaPlayer> bgmPlayers = new HashMap<>();
@@ -187,12 +209,16 @@ public class MainActivity extends Activity {
 
     private Handler mainHandler;
     private Runnable passiveIncomeRunnable;
+    private Runnable drivingTickRunnable;
     private final Random random = new Random();
 
     // UI Components
-    private TextView tvTitle, tvCareer, tvMoney, tvFuel, tvCondition, tvRoute, tvLog, tvTtsStatus, tvFleetSummary, tvRawSoundStatus;
-    private ProgressBar pbXp, pbFuel, pbCondition;
-    private Button btnNarik, btnKlakson, btnBensin, btnServis, btnTrayek, btnJuragan, btnPilihSuara, btnToggleAudio, btnCekRaw;
+    private TextView tvTitle, tvCareer, tvMoney, tvFuel, tvCondition, tvRoute, tvLog,
+            tvTtsStatus, tvFleetSummary, tvRawSoundStatus, tvDrivingHud, tvHazardAlert;
+    private ProgressBar pbXp, pbFuel, pbCondition, pbTripProgress;
+    private Button btnGasMaju, btnRem, btnMundur, btnBelokKiri, btnBelokKanan,
+            btnNarik, btnKlakson, btnBensin, btnServis, btnTrayek, btnJuragan,
+            btnPilihMesinTts, btnPilihSuaraVoice, btnToggleAudio, btnCekRaw;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -207,12 +233,14 @@ public class MainActivity extends Activity {
         initTextToSpeech(selectedTtsEngine);
         refreshUI();
         startPassiveIncomeLoop();
+        startDrivingSimulationLoop();
 
         if (!introAudioPlayed) {
             mainHandler.postDelayed(() -> {
                 playSfxOrFallback(SFX_STARTER, () -> playToneAsync(110, 260, 220));
                 speakGameEvent("Halo sopir! Selamat datang di Angkot Simulator Nusantara. "
-                        + "Mulai narik sekarang, kumpulkan ongkos, dan jadilah Juragan Angkot se-Nusantara!", true);
+                        + "Gunakan tombol Gas Maju, Mundur, Rem, serta Belok Kiri dan Kanan untuk menghindari angkot lain. "
+                        + "Gigi otomatis akan berpindah sendiri!", true);
                 introAudioPlayed = true;
                 lastNarratedCheckpoint = 1;
                 saveGameState();
@@ -269,7 +297,6 @@ public class MainActivity extends Activity {
             }
         }
 
-        // Inisialisasi audio latar/looping dari res/raw jika tersedia
         initBackgroundLoopPlayers();
     }
 
@@ -315,9 +342,7 @@ public class MainActivity extends Activity {
     private void pauseBackgroundLoops() {
         for (MediaPlayer mp : bgmPlayers.values()) {
             try {
-                if (mp != null && mp.isPlaying()) {
-                    mp.pause();
-                }
+                if (mp != null && mp.isPlaying()) mp.pause();
             } catch (Exception ignored) {
             }
         }
@@ -327,9 +352,7 @@ public class MainActivity extends Activity {
         if (!bgmEnabled) return;
         for (MediaPlayer mp : bgmPlayers.values()) {
             try {
-                if (mp != null && !mp.isPlaying()) {
-                    mp.start();
-                }
+                if (mp != null && !mp.isPlaying()) mp.start();
             } catch (Exception ignored) {
             }
         }
@@ -395,6 +418,35 @@ public class MainActivity extends Activity {
         headerCard.addView(pbXp);
         root.addView(headerCard);
 
+        // Panel Kokpit Mengemudi
+        LinearLayout cockpitCard = createCardLayout("#172554", "#60A5FA");
+        tvDrivingHud = createTextView("Gigi: P | Kecepatan: 0 km/j | Jarak Trip: 0%", 15, Color.parseColor("#FDE047"), true);
+        pbTripProgress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        pbTripProgress.setMax(100);
+        tvHazardAlert = createTextView("Jalan Aman. Tekan GAS (MAJU) untuk melaju!", 14, Color.parseColor("#86EFAC"), true);
+
+        cockpitCard.addView(tvDrivingHud);
+        cockpitCard.addView(pbTripProgress);
+        cockpitCard.addView(tvHazardAlert);
+
+        LinearLayout steerRow = createRowLayout();
+        btnBelokKiri = createStyledButton("BELOK KIRI (<-)", "#0284C7", Color.WHITE);
+        btnBelokKanan = createStyledButton("BELOK KANAN (->)", "#0284C7", Color.WHITE);
+        steerRow.addView(btnBelokKiri, createWeightParams(1f, dp(6)));
+        steerRow.addView(btnBelokKanan, createWeightParams(1f, 0));
+        cockpitCard.addView(steerRow);
+
+        LinearLayout pedalRow = createRowLayout();
+        btnGasMaju = createStyledButton("GAS (MAJU)", "#16A34A", Color.WHITE);
+        btnRem = createStyledButton("REM", "#DC2626", Color.WHITE);
+        btnMundur = createStyledButton("MUNDUR (R)", "#D97706", Color.WHITE);
+        pedalRow.addView(btnGasMaju, createWeightParams(1.2f, dp(5)));
+        pedalRow.addView(btnRem, createWeightParams(0.9f, dp(5)));
+        pedalRow.addView(btnMundur, createWeightParams(1.1f, 0));
+        cockpitCard.addView(pedalRow);
+
+        root.addView(cockpitCard);
+
         // Status Kendaraan Card
         LinearLayout statusCard = createCardLayout("#1E293B", "#334155");
         tvRoute = createTextView("Trayek Aktif: -", 14, Color.parseColor("#E2E8F0"), true);
@@ -416,11 +468,11 @@ public class MainActivity extends Activity {
         statusCard.addView(tvFleetSummary);
         root.addView(statusCard);
 
-        // Tombol Aksi Mengemudi
+        // Tombol Narik Cepat & Klakson
         LinearLayout driveRow = createRowLayout();
-        btnNarik = createStyledButton("NARIK PENUMPANG", "#16A34A", Color.WHITE);
+        btnNarik = createStyledButton("ANGKUT / TURUNKAN PENUMPANG", "#15803D", Color.WHITE);
         btnKlakson = createStyledButton("KLAKSON (TIN!)", "#EAB308", Color.BLACK);
-        driveRow.addView(btnNarik, createWeightParams(1.4f, dp(6)));
+        driveRow.addView(btnNarik, createWeightParams(1.5f, dp(6)));
         driveRow.addView(btnKlakson, createWeightParams(1.0f, 0));
         root.addView(driveRow);
 
@@ -445,18 +497,22 @@ public class MainActivity extends Activity {
         tvTtsStatus = createTextView("Mesin Suara: Memuat...", 13, Color.parseColor("#E2E8F0"), true);
         tvRawSoundStatus = createTextView("Sound res/raw: Memindai...", 12, Color.parseColor("#94A3B8"), false);
 
-        LinearLayout audioBtnRow = createRowLayout();
-        btnPilihSuara = createStyledButton("PILIH SUARA (Google/Vocalizer)", "#334155", Color.WHITE);
-        btnToggleAudio = createStyledButton("AUDIO: ON", "#0D9488", Color.WHITE);
-        audioBtnRow.addView(btnPilihSuara, createWeightParams(1.5f, dp(6)));
-        audioBtnRow.addView(btnToggleAudio, createWeightParams(0.8f, 0));
+        LinearLayout ttsPickerRow = createRowLayout();
+        btnPilihMesinTts = createStyledButton("PILIH MESIN (Google/Vocalizer)", "#334155", Color.WHITE);
+        btnPilihSuaraVoice = createStyledButton("PILIH SUARA / VOICE HP", "#0F766E", Color.WHITE);
+        ttsPickerRow.addView(btnPilihMesinTts, createWeightParams(1f, dp(6)));
+        ttsPickerRow.addView(btnPilihSuaraVoice, createWeightParams(1f, 0));
 
-        btnCekRaw = createStyledButton("CEK DAFTAR SOUND RES/RAW", "#1E40AF", Color.WHITE);
+        LinearLayout audioCtrlRow = createRowLayout();
+        btnToggleAudio = createStyledButton("AUDIO: ON", "#0D9488", Color.WHITE);
+        btnCekRaw = createStyledButton("CEK SOUND RES/RAW", "#1E40AF", Color.WHITE);
+        audioCtrlRow.addView(btnToggleAudio, createWeightParams(1f, dp(6)));
+        audioCtrlRow.addView(btnCekRaw, createWeightParams(1f, 0));
 
         audioCard.addView(tvTtsStatus);
         audioCard.addView(tvRawSoundStatus);
-        audioCard.addView(audioBtnRow);
-        audioCard.addView(btnCekRaw);
+        audioCard.addView(ttsPickerRow);
+        audioCard.addView(audioCtrlRow);
         root.addView(audioCard);
 
         // Log Aktivitas
@@ -477,36 +533,274 @@ public class MainActivity extends Activity {
         scrollView.addView(root);
         setContentView(scrollView);
 
-        // Listeners
+        // Listeners Kontrol Mengemudi
+        btnGasMaju.setOnClickListener(v -> actionGasMaju());
+        btnRem.setOnClickListener(v -> actionRem());
+        btnMundur.setOnClickListener(v -> actionMundur());
+        btnBelokKiri.setOnClickListener(v -> actionBelok(true));
+        btnBelokKanan.setOnClickListener(v -> actionBelok(false));
+
+        // Listeners Aksi Game & Audio
         btnNarik.setOnClickListener(v -> actionNarikPenumpang());
         btnKlakson.setOnClickListener(v -> actionKlakson());
         btnBensin.setOnClickListener(v -> showRefuelDialog());
         btnServis.setOnClickListener(v -> showServiceDialog());
         btnTrayek.setOnClickListener(v -> showRoutesDialog());
         btnJuragan.setOnClickListener(v -> showJuraganDialog());
-        btnPilihSuara.setOnClickListener(v -> showTtsEnginePickerDialog());
+        btnPilihMesinTts.setOnClickListener(v -> showTtsEnginePickerDialog());
+        btnPilihSuaraVoice.setOnClickListener(v -> showTtsVoicePickerDialog());
         btnToggleAudio.setOnClickListener(v -> toggleAudioMode());
         btnCekRaw.setOnClickListener(v -> showRawAudioDiagnosticDialog());
         btnReset.setOnClickListener(v -> confirmResetGame());
     }
 
-    // ==================== LOGIKA GAMEPLAY & EKONOMI ====================
+    // ==================== SIMULASI MENGEMUDI, GIGI OTOMATIS & TABRAKAN ====================
 
-    private void actionNarikPenumpang() {
-        if (fuel <= 0) {
+    private boolean canDrive() {
+        if (fuel <= 0.05) {
+            fuel = 0.0;
             playSfxOrFallback(SFX_MOGOK, this::playAlertBeep);
-            String msg = "Bensin habis! Tidak bisa narik. Silakan isi bensin dulu di POM.";
+            String msg = "Bensin habis! Tidak bisa jalan. Segera isi bensin.";
             appendLog(msg);
             speakGameEvent(msg, false);
-            return;
+            return false;
         }
         if (getAverageCondition() < 20) {
             playSfxOrFallback(SFX_MOGOK, this::playAlertBeep);
-            String msg = "Angkot mogok! Kondisi suku cadang kritis. Segera servis di bengkel.";
+            String msg = "Angkot mogok! Suku cadang rusak parah. Servis dulu di bengkel.";
             appendLog(msg);
             speakGameEvent(msg, false);
+            return false;
+        }
+        return true;
+    }
+
+    private void consumeFuel(double amount) {
+        fuel = Math.max(0.0, fuel - amount);
+    }
+
+    private void actionGasMaju() {
+        if (!canDrive()) return;
+
+        String prevGear = currentGear;
+        isReversing = false;
+        currentSpeedKmh = Math.min(80, currentSpeedKmh + 15);
+        updateAutomaticGear();
+
+        consumeFuel(0.25); // Irit: 0.25% per injakan gas
+        playSfxOrFallback(SFX_STARTER, () -> playToneAsync(120 + currentSpeedKmh * 2, 160, 180 + currentSpeedKmh * 2));
+
+        if (!prevGear.equals(currentGear)) {
+            speakGameEvent("Maju, gigi otomatis masuk ke " + currentGear + ", kecepatan " + currentSpeedKmh + " kilometer per jam.", false);
+        } else {
+            appendLog("Gas maju! Kecepatan " + currentSpeedKmh + " km/j (" + currentGear + ").");
+        }
+        refreshUI();
+    }
+
+    private void actionRem() {
+        if (currentSpeedKmh == 0) {
+            currentGear = "P";
+            speakGameEvent("Angkot sudah berhenti di posisi Parkir.", false);
+            refreshUI();
             return;
         }
+
+        currentSpeedKmh = Math.max(0, currentSpeedKmh - 25);
+        if (currentSpeedKmh == 0) {
+            isReversing = false;
+        }
+        updateAutomaticGear();
+        brakeHealth = Math.max(0, brakeHealth - 1);
+        playSfxOrFallback(SFX_REM, () -> playToneAsync(500, 180, 180));
+
+        if (currentSpeedKmh == 0) {
+            speakGameEvent("Rem ditekan penuh, angkot berhenti. Gigi di " + currentGear + ".", false);
+        } else {
+            appendLog("Mengerem! Kecepatan turun ke " + currentSpeedKmh + " km/j.");
+        }
+        refreshUI();
+    }
+
+    private void actionMundur() {
+        if (!canDrive()) return;
+        if (currentSpeedKmh > 10 && !isReversing) {
+            speakGameEvent("Rem dulu sebelum masuk gigi mundur!", false);
+            Toast.makeText(this, "Pelankan / rem dulu sebelum mundur!", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        isReversing = true;
+        currentSpeedKmh = Math.min(20, Math.max(10, currentSpeedKmh + 10));
+        updateAutomaticGear();
+        consumeFuel(0.15); // Irit: 0.15% saat mundur
+        playAlertBeep();
+        speakGameEvent("Gigi mundur R aktif, mundur pelan-pelan perhatikan belakang.", false);
+        appendLog("Angkot mundur pelan (" + currentSpeedKmh + " km/j, Gigi R).");
+        refreshUI();
+    }
+
+    private void actionBelok(boolean turnLeft) {
+        String arah = turnLeft ? "kiri" : "kanan";
+        playToneAsync(turnLeft ? 620 : 740, 110, turnLeft ? 620 : 740);
+
+        if (activeHazard == HAZARD_ANGKOT_LEFT) {
+            if (!turnLeft) {
+                activeHazard = HAZARD_NONE;
+                hazardCountdownSec = 0;
+                xp += 20;
+                money += 5000;
+                checkLevelUp();
+                saveGameState();
+                String msg = "Mantap! Berhasil belok kanan menghindari angkot di sebelah kiri. Bonus Rp 5.000!";
+                appendLog(msg);
+                speakGameEvent(msg, false);
+            } else {
+                triggerCollision("Salah belok ke kiri! Angkot menabrak angkot yang ada di sebelah kiri!");
+                return;
+            }
+        } else if (activeHazard == HAZARD_ANGKOT_RIGHT) {
+            if (turnLeft) {
+                activeHazard = HAZARD_NONE;
+                hazardCountdownSec = 0;
+                xp += 20;
+                money += 5000;
+                checkLevelUp();
+                saveGameState();
+                String msg = "Bagus! Berhasil belok kiri menghindari angkot di sebelah kanan. Bonus Rp 5.000!";
+                appendLog(msg);
+                speakGameEvent(msg, false);
+            } else {
+                triggerCollision("Salah belok ke kanan! Angkot menabrak angkot yang ada di sebelah kanan!");
+                return;
+            }
+        } else {
+            String msg = "Belok " + arah + " aman.";
+            appendLog(msg);
+            speakGameEvent("Belok " + arah + ".", false);
+        }
+        refreshUI();
+    }
+
+    private void updateAutomaticGear() {
+        if (currentSpeedKmh == 0) {
+            currentGear = "P";
+        } else if (isReversing) {
+            currentGear = "R";
+        } else if (currentSpeedKmh <= 25) {
+            currentGear = "D1";
+        } else if (currentSpeedKmh <= 50) {
+            currentGear = "D2";
+        } else {
+            currentGear = "D3";
+        }
+    }
+
+    private void startDrivingSimulationLoop() {
+        drivingTickRunnable = new Runnable() {
+            @Override
+            public void run() {
+                if (currentSpeedKmh > 0 && !isReversing) {
+                    distanceProgress += Math.max(4, currentSpeedKmh / 6);
+                    if (distanceProgress >= 100) {
+                        distanceProgress = 0;
+                        completeTripFromDriving();
+                    }
+
+                    if (activeHazard == HAZARD_NONE) {
+                        if (random.nextInt(100) < 28) {
+                            spawnTrafficHazard();
+                        }
+                    } else {
+                        hazardCountdownSec--;
+                        if (hazardCountdownSec <= 0) {
+                            String reason = (activeHazard == HAZARD_ANGKOT_LEFT)
+                                    ? "Terlambat belok kanan! Angkot menabrak angkot di sebelah kiri!"
+                                    : "Terlambat belok kiri! Angkot menabrak angkot di sebelah kanan!";
+                            triggerCollision(reason);
+                        }
+                    }
+                    refreshUI();
+                }
+                mainHandler.postDelayed(this, 1000);
+            }
+        };
+        mainHandler.postDelayed(drivingTickRunnable, 1000);
+    }
+
+    private void spawnTrafficHazard() {
+        activeHazard = random.nextBoolean() ? HAZARD_ANGKOT_LEFT : HAZARD_ANGKOT_RIGHT;
+        hazardCountdownSec = 5;
+        playSfxOrFallback(SFX_KLAKSON, this::playHornSound);
+
+        String warning = (activeHazard == HAZARD_ANGKOT_LEFT)
+                ? "Awas! Ada angkot di sebelah kiri, cepat belok kanan!"
+                : "Awas! Ada angkot di sebelah kanan, cepat belok kiri!";
+        appendLog(warning);
+        speakGameEvent(warning, true);
+    }
+
+    private void triggerCollision(String reason) {
+        activeHazard = HAZARD_NONE;
+        hazardCountdownSec = 0;
+        currentSpeedKmh = 0;
+        isReversing = false;
+        updateAutomaticGear();
+
+        engineHealth = Math.max(0, engineHealth - 15);
+        tireHealth = Math.max(0, tireHealth - 12);
+        brakeHealth = Math.max(0, brakeHealth - 10);
+        electricalHealth = Math.max(0, electricalHealth - 10);
+        long fine = Math.min(money, 25000L);
+        money -= fine;
+
+        playSfxOrFallback(SFX_MOGOK, this::playAlertBeep);
+        saveGameState();
+        refreshUI();
+
+        String fullMsg = "DUAR! TABRAKAN! " + reason + " Biaya ganti rugi " + formatRupiah(fine) + ".";
+        appendLog(fullMsg);
+        speakGameEvent(fullMsg, true);
+    }
+
+    private void completeTripFromDriving() {
+        if (fuel <= 0.05 || getAverageCondition() < 20) return;
+
+        RouteInfo route = getRouteById(currentRouteId);
+        int newPassengers = 2 + random.nextInt(5);
+        passengersInCar = Math.min(12, newPassengers);
+        long tipBonus = (levelIndex * 1500L) + random.nextInt(3000);
+        long earned = (route.baseFare * passengersInCar) + tipBonus;
+
+        consumeFuel(1.2); // Irit: 1.2% per trip selesai dari mengemudi
+        oilHealth = Math.max(0, oilHealth - 1);
+        tireHealth = Math.max(0, tireHealth - 1);
+        brakeHealth = Math.max(0, brakeHealth - 1);
+        engineHealth = Math.max(0, engineHealth - 1);
+
+        money += earned;
+        xp += 30 + (passengersInCar * 5L);
+        totalTrips++;
+        lastNarratedCheckpoint++;
+
+        playSfxOrFallback(SFX_KIRI_BANG, null);
+        mainHandler.postDelayed(() -> playSfxOrFallback(SFX_KOIN, () -> playToneAsync(988, 120, 1318)), 300);
+
+        checkLevelUp();
+        saveGameState();
+
+        String msg = "Sampai titik tujuan di " + route.name + "! " + passengersInCar + " penumpang turun, masuk " + formatRupiah(earned) + ".";
+        if (fuel <= 12.0) {
+            msg += " Peringatan: bensin mulai menipis!";
+        }
+        appendLog(msg);
+        speakGameEvent(msg, false);
+    }
+
+    // ==================== LOGIKA NARIK CEPAT & KLAKSON ====================
+
+    private void actionNarikPenumpang() {
+        if (!canDrive()) return;
 
         RouteInfo route = getRouteById(currentRouteId);
         int newPassengers = 2 + random.nextInt(5);
@@ -515,20 +809,21 @@ public class MainActivity extends Activity {
         long tipBonus = (levelIndex * 1500L) + random.nextInt(3000);
         long earned = (route.baseFare * passengersInCar) + tipBonus;
 
-        int fuelUsed = 8 + random.nextInt(7);
-        fuel = Math.max(0, fuel - fuelUsed);
-        oilHealth = Math.max(0, oilHealth - (3 + random.nextInt(4)));
-        tireHealth = Math.max(0, tireHealth - (2 + random.nextInt(4)));
-        brakeHealth = Math.max(0, brakeHealth - (2 + random.nextInt(4)));
-        electricalHealth = Math.max(0, electricalHealth - (1 + random.nextInt(3)));
-        engineHealth = Math.max(0, engineHealth - (2 + random.nextInt(3)));
+        // Konsumsi bensin irit: 1.2% - 1.8% per tarikan (tahan ~60x narik dari 100%)
+        double fuelUsed = 1.2 + (random.nextInt(7) * 0.1);
+        consumeFuel(fuelUsed);
+
+        oilHealth = Math.max(0, oilHealth - (1 + random.nextInt(2)));
+        tireHealth = Math.max(0, tireHealth - (1 + random.nextInt(2)));
+        brakeHealth = Math.max(0, brakeHealth - 1);
+        electricalHealth = Math.max(0, electricalHealth - 1);
+        engineHealth = Math.max(0, engineHealth - 1);
 
         money += earned;
         xp += 25 + (passengersInCar * 5L);
         totalTrips++;
         lastNarratedCheckpoint++;
 
-        // Urutan efek suara saat narik: penumpang naik -> rem/kiri bang -> koin ongkos
         playSfxOrFallback(SFX_PENUMPANG_NAIK, () -> playToneAsync(110, 220, 210));
         mainHandler.postDelayed(() -> playSfxOrFallback(SFX_KIRI_BANG, null), 350);
         mainHandler.postDelayed(() -> playSfxOrFallback(SFX_REM, null), 650);
@@ -544,8 +839,8 @@ public class MainActivity extends Activity {
                 "Narik lancar di " + route.region + "! Kantongi " + formatRupiah(earned) + "."
         };
         String spoken = phrases[random.nextInt(phrases.length)];
-        if (fuel <= 15) {
-            spoken += " Peringatan: bensin hampir habis!";
+        if (fuel <= 12.0) {
+            spoken += " Peringatan: bensin mulai menipis, segera isi ulang!";
         }
         appendLog(spoken);
         speakGameEvent(spoken, false);
@@ -585,7 +880,7 @@ public class MainActivity extends Activity {
     // ==================== BENSIN & SERVIS SUKU CADANG ====================
 
     private void showRefuelDialog() {
-        int needed = 100 - fuel;
+        int needed = (int) Math.ceil(100.0 - fuel);
         if (needed <= 0) {
             Toast.makeText(this, "Tangki bensin sudah penuh!", Toast.LENGTH_SHORT).show();
             return;
@@ -599,7 +894,7 @@ public class MainActivity extends Activity {
         };
 
         new AlertDialog.Builder(this)
-                .setTitle("SPBU Angkot Nusantara (Bensin: " + fuel + "%)")
+                .setTitle("SPBU Angkot Nusantara (Bensin: " + Math.round(fuel) + "%)")
                 .setItems(options, (dialog, which) -> {
                     long cost = (which == 0) ? fullCost : halfCost;
                     int addFuel = (which == 0) ? needed : Math.min(50, needed);
@@ -609,7 +904,7 @@ public class MainActivity extends Activity {
                         return;
                     }
                     money -= cost;
-                    fuel = Math.min(100, fuel + addFuel);
+                    fuel = Math.min(100.0, fuel + addFuel);
                     playSfxOrFallback(SFX_ISI_BENSIN, this::playRefuelSound);
                     saveGameState();
                     refreshUI();
@@ -915,7 +1210,7 @@ public class MainActivity extends Activity {
         mainHandler.postDelayed(passiveIncomeRunnable, 10000);
     }
 
-    // ==================== GOOGLE TTS & PILIH MESIN SUARA (VOCALIZER / LAINNYA) ====================
+    // ==================== GOOGLE TTS, VOCALIZER & PILIH VOICE TERPASANG ====================
 
     private void initTextToSpeech(String enginePackage) {
         if (tts != null) {
@@ -931,6 +1226,8 @@ public class MainActivity extends Activity {
                 if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
                     tts.setLanguage(Locale.getDefault());
                 }
+                applySavedVoiceIfPresent();
+
                 tts.setPitch(1.0f);
                 tts.setSpeechRate(1.02f);
                 tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
@@ -949,6 +1246,22 @@ public class MainActivity extends Activity {
             tts = new TextToSpeech(this, listener, enginePackage);
         } else {
             tts = new TextToSpeech(this, listener);
+        }
+    }
+
+    private void applySavedVoiceIfPresent() {
+        if (tts == null || TextUtils.isEmpty(selectedTtsVoiceName)) return;
+        try {
+            Set<Voice> voices = tts.getVoices();
+            if (voices != null) {
+                for (Voice v : voices) {
+                    if (v.getName().equals(selectedTtsVoiceName)) {
+                        tts.setVoice(v);
+                        return;
+                    }
+                }
+            }
+        } catch (Exception ignored) {
         }
     }
 
@@ -971,16 +1284,59 @@ public class MainActivity extends Activity {
         }
 
         new AlertDialog.Builder(this)
-                .setTitle("Pilih Suara (Google TTS / Vocalizer / Lainnya)")
+                .setTitle("Pilih Mesin TTS (Google / Vocalizer / Lainnya)")
                 .setItems(names, (dialog, which) -> {
                     TextToSpeech.EngineInfo chosen = engines.get(which);
                     selectedTtsEngine = chosen.name;
+                    selectedTtsVoiceName = "";
                     saveGameState();
                     initTextToSpeech(selectedTtsEngine);
                     mainHandler.postDelayed(() ->
                             speakGameEvent("Mesin suara diubah ke " + chosen.label + ". Siap mengawal perjalanan angkot!", true), 800);
                 })
                 .setNegativeButton("Batal", null)
+                .show();
+    }
+
+    private void showTtsVoicePickerDialog() {
+        if (!ttsReady || tts == null) {
+            Toast.makeText(this, "Mesin TTS belum siap. Tunggu sebentar.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Set<Voice> voiceSet = tts.getVoices();
+        if (voiceSet == null || voiceSet.isEmpty()) {
+            Toast.makeText(this, "Daftar suara detail tidak tersedia di mesin ini.", Toast.LENGTH_LONG).show();
+            return;
+        }
+
+        List<Voice> sortedVoices = new ArrayList<>(voiceSet);
+        Collections.sort(sortedVoices, (a, b) -> {
+            boolean aId = a.getLocale() != null && "id".equalsIgnoreCase(a.getLocale().getLanguage());
+            boolean bId = b.getLocale() != null && "id".equalsIgnoreCase(b.getLocale().getLanguage());
+            if (aId != bId) return aId ? -1 : 1;
+            return a.getName().compareToIgnoreCase(b.getName());
+        });
+
+        String[] labels = new String[sortedVoices.size()];
+        for (int i = 0; i < sortedVoices.size(); i++) {
+            Voice v = sortedVoices.get(i);
+            String loc = v.getLocale() != null ? v.getLocale().getDisplayName() : "-";
+            String net = v.isNetworkConnectionRequired() ? "Online" : "Offline";
+            String mark = v.getName().equals(selectedTtsVoiceName) ? " [Aktif]" : "";
+            labels[i] = loc + " (" + net + ")" + mark + "\n" + v.getName();
+        }
+
+        new AlertDialog.Builder(this)
+                .setTitle("Pilih Suara / Voice Terpasang di Ponsel")
+                .setItems(labels, (dialog, which) -> {
+                    Voice chosen = sortedVoices.get(which);
+                    selectedTtsVoiceName = chosen.getName();
+                    tts.setVoice(chosen);
+                    saveGameState();
+                    updateTtsStatusLabel();
+                    speakGameEvent("Halo bos, suara narator angkot berhasil diganti!", true);
+                })
+                .setNegativeButton("Tutup", null)
                 .show();
     }
 
@@ -1011,9 +1367,10 @@ public class MainActivity extends Activity {
 
     private void updateTtsStatusLabel() {
         String engineLabel = TextUtils.isEmpty(selectedTtsEngine) ? "Default Sistem (Google TTS)" : selectedTtsEngine;
+        String voiceLabel = TextUtils.isEmpty(selectedTtsVoiceName) ? "Otomatis" : selectedTtsVoiceName;
         String state = ttsReady ? "Siap" : "Tidak Tersedia";
         if (tvTtsStatus != null) {
-            tvTtsStatus.setText("Mesin Suara: " + engineLabel + " [" + state + "]");
+            tvTtsStatus.setText("Mesin TTS: " + engineLabel + " [" + state + "]\nSuara: " + voiceLabel);
         }
         if (tvRawSoundStatus != null) {
             tvRawSoundStatus.setText("Sound res/raw terdeteksi: "
@@ -1103,6 +1460,7 @@ public class MainActivity extends Activity {
             root.put("totalTrips", totalTrips);
             root.put("currentRouteId", currentRouteId);
             root.put("selectedTtsEngine", selectedTtsEngine);
+            root.put("selectedTtsVoiceName", selectedTtsVoiceName);
             root.put("ttsEnabled", ttsEnabled);
             root.put("sfxEnabled", sfxEnabled);
             root.put("bgmEnabled", bgmEnabled);
@@ -1139,7 +1497,7 @@ public class MainActivity extends Activity {
             money = root.optLong("money", 50000);
             xp = root.optLong("xp", 0);
             levelIndex = Math.min(CAREER_TITLES.length - 1, Math.max(0, root.optInt("levelIndex", 0)));
-            fuel = root.optInt("fuel", 100);
+            fuel = Math.max(0.0, Math.min(100.0, root.optDouble("fuel", 100.0)));
             engineHealth = root.optInt("engineHealth", 100);
             tireHealth = root.optInt("tireHealth", 100);
             brakeHealth = root.optInt("brakeHealth", 100);
@@ -1148,6 +1506,7 @@ public class MainActivity extends Activity {
             totalTrips = root.optInt("totalTrips", 0);
             currentRouteId = root.optString("currentRouteId", "tangerang_cikokol");
             selectedTtsEngine = root.optString("selectedTtsEngine", "");
+            selectedTtsVoiceName = root.optString("selectedTtsVoiceName", "");
             ttsEnabled = root.optBoolean("ttsEnabled", true);
             sfxEnabled = root.optBoolean("sfxEnabled", true);
             bgmEnabled = root.optBoolean("bgmEnabled", true);
@@ -1186,13 +1545,18 @@ public class MainActivity extends Activity {
                     money = 50000;
                     xp = 0;
                     levelIndex = 0;
-                    fuel = 100;
+                    fuel = 100.0;
                     engineHealth = 100;
                     tireHealth = 100;
                     brakeHealth = 100;
                     oilHealth = 100;
                     electricalHealth = 100;
                     totalTrips = 0;
+                    currentSpeedKmh = 0;
+                    isReversing = false;
+                    currentGear = "P";
+                    activeHazard = HAZARD_NONE;
+                    distanceProgress = 0;
                     currentRouteId = "tangerang_cikokol";
                     unlockedRouteIds.clear();
                     unlockedRouteIds.add("tangerang_cikokol");
@@ -1213,12 +1577,30 @@ public class MainActivity extends Activity {
     private void refreshUI() {
         RouteInfo r = getRouteById(currentRouteId);
         int avgCond = getAverageCondition();
+        int fuelRounded = (int) Math.round(fuel);
 
         tvCareer.setText("Profesi: " + CAREER_TITLES[levelIndex] + " (Lv." + (levelIndex + 1) + ") | Trip: " + totalTrips);
         tvMoney.setText("Uang: " + formatRupiah(money));
         tvRoute.setText("Trayek Aktif: " + r.name + " (" + r.region + ")");
-        tvFuel.setText("Bensin: " + fuel + "%");
-        pbFuel.setProgress(fuel);
+        tvFuel.setText(String.format(Locale.US, "Bensin: %.1f%%", fuel));
+        pbFuel.setProgress(fuelRounded);
+
+        tvDrivingHud.setText("Gigi Otomatis: " + currentGear + " | Kecepatan: " + currentSpeedKmh + " km/j | Jarak Trip: " + distanceProgress + "%");
+        pbTripProgress.setProgress(distanceProgress);
+
+        if (activeHazard == HAZARD_ANGKOT_LEFT) {
+            tvHazardAlert.setText("BAHAYA! Ada angkot di KIRI! Tekan BELOK KANAN (" + hazardCountdownSec + "d)");
+            tvHazardAlert.setTextColor(Color.parseColor("#FCA5A5"));
+        } else if (activeHazard == HAZARD_ANGKOT_RIGHT) {
+            tvHazardAlert.setText("BAHAYA! Ada angkot di KANAN! Tekan BELOK KIRI (" + hazardCountdownSec + "d)");
+            tvHazardAlert.setTextColor(Color.parseColor("#FCA5A5"));
+        } else if (currentSpeedKmh == 0) {
+            tvHazardAlert.setText("Angkot Berhenti (P). Tekan GAS (MAJU) atau MUNDUR (R).");
+            tvHazardAlert.setTextColor(Color.parseColor("#93C5FD"));
+        } else {
+            tvHazardAlert.setText("Jalan Aman! Melaju stabil di gigi " + currentGear + ".");
+            tvHazardAlert.setTextColor(Color.parseColor("#86EFAC"));
+        }
 
         tvCondition.setText("Kondisi Angkot: " + avgCond + "% (Oli " + oilHealth + "% | Ban " + tireHealth + "% | Rem " + brakeHealth + "% | Mesin " + engineHealth + "%)");
         pbCondition.setProgress(avgCond);
@@ -1345,8 +1727,9 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         saveGameState();
-        if (mainHandler != null && passiveIncomeRunnable != null) {
-            mainHandler.removeCallbacks(passiveIncomeRunnable);
+        if (mainHandler != null) {
+            if (passiveIncomeRunnable != null) mainHandler.removeCallbacks(passiveIncomeRunnable);
+            if (drivingTickRunnable != null) mainHandler.removeCallbacks(drivingTickRunnable);
         }
         if (soundPool != null) {
             soundPool.release();
@@ -1363,3 +1746,4 @@ public class MainActivity extends Activity {
         super.onDestroy();
     }
 }
+```
