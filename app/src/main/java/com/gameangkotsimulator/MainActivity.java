@@ -1744,6 +1744,3 @@ public class MainActivity extends Activity {
             toneGenerator.release();
         }
         super.onDestroy();
-    }
-}
-```
