@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "Game sepak bola tunanetra karir mod 20 musim"
+rootProject.name = "Juragan angkot"
 include ':app'

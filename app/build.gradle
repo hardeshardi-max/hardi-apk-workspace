@@ -3,11 +3,11 @@ plugins {
 }
 
 android {
-    namespace 'com.aplikasihardi'
+    namespace 'com.gameangkotsimulator'
     compileSdk 34
 
     defaultConfig {
-        applicationId "com.hardi.gamesepakbolatun.k8tp"
+        applicationId "com.hardi.juraganangkot.l6rt"
         minSdk 24
         targetSdk 34
         versionCode 1
