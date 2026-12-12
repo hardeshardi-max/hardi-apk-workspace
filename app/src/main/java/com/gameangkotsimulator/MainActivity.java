@@ -1,9 +1,11 @@
 package com.gameangkotsimulator;
 
-java
+```java
 package com.nusantara.angkotsimulator;
 
+import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.os.Build;
 import android.app.AlertDialog;
 import android.content.SharedPreferences;
 import android.graphics.Color;
@@ -63,6 +65,7 @@ import java.util.Set;
  * 5. Pemutar Sound Full (res/raw + Fallback Sintetis) via SoundPool & MediaPlayer.
  * 6. Save/Load State otomatis (SharedPreferences + JSON) termasuk checkpoint audio.
  */
+@SuppressLint({"NewApi", "DiscouragedApi", "SetTextI18n"})
 public class MainActivity extends Activity {
 
     private static final String PREFS_NAME = "AngkotSimulatorNusantaraPrefs";
@@ -278,15 +281,19 @@ public class MainActivity extends Activity {
     // ==================== PEMUTAR SOUND FULL (RES/RAW + FALLBACK) ====================
 
     private void initFullSoundSystem() {
-        AudioAttributes attrs = new AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_GAME)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .build();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            AudioAttributes attrs = new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_GAME)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build();
 
-        soundPool = new SoundPool.Builder()
-                .setMaxStreams(8)
-                .setAudioAttributes(attrs)
-                .build();
+            soundPool = new SoundPool.Builder()
+                    .setMaxStreams(8)
+                    .setAudioAttributes(attrs)
+                    .build();
+        } else {
+            soundPool = new SoundPool(8, AudioManager.STREAM_MUSIC, 0);
+        }
 
         loadedSfxIds.clear();
         for (String key : ALL_SFX_KEYS) {
@@ -1250,7 +1257,7 @@ public class MainActivity extends Activity {
     }
 
     private void applySavedVoiceIfPresent() {
-        if (tts == null || TextUtils.isEmpty(selectedTtsVoiceName)) return;
+        if (tts == null || TextUtils.isEmpty(selectedTtsVoiceName) || Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) return;
         try {
             Set<Voice> voices = tts.getVoices();
             if (voices != null) {
@@ -1301,6 +1308,10 @@ public class MainActivity extends Activity {
     private void showTtsVoicePickerDialog() {
         if (!ttsReady || tts == null) {
             Toast.makeText(this, "Mesin TTS belum siap. Tunggu sebentar.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) {
+            Toast.makeText(this, "Pemilihan voice detail butuh Android 5.0 (Lollipop) ke atas.", Toast.LENGTH_LONG).show();
             return;
         }
         Set<Voice> voiceSet = tts.getVoices();
@@ -1395,20 +1406,32 @@ public class MainActivity extends Activity {
                     double envelope = Math.sin(Math.PI * progress);
                     buffer[i] = (short) (Math.sin(angle) * Short.MAX_VALUE * 0.35 * envelope);
                 }
-                AudioTrack track = new AudioTrack(
-                        new AudioAttributes.Builder()
-                                .setUsage(AudioAttributes.USAGE_GAME)
-                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                                .build(),
-                        new AudioFormat.Builder()
-                                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                                .setSampleRate(sampleRate)
-                                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                                .build(),
-                        buffer.length * 2,
-                        AudioTrack.MODE_STATIC,
-                        AudioManager.AUDIO_SESSION_ID_GENERATE
-                );
+                AudioTrack track;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                    track = new AudioTrack(
+                            new AudioAttributes.Builder()
+                                    .setUsage(AudioAttributes.USAGE_GAME)
+                                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                    .build(),
+                            new AudioFormat.Builder()
+                                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                    .setSampleRate(sampleRate)
+                                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                                    .build(),
+                            buffer.length * 2,
+                            AudioTrack.MODE_STATIC,
+                            AudioManager.AUDIO_SESSION_ID_GENERATE
+                    );
+                } else {
+                    track = new AudioTrack(
+                            AudioManager.STREAM_MUSIC,
+                            sampleRate,
+                            AudioFormat.CHANNEL_OUT_MONO,
+                            AudioFormat.ENCODING_PCM_16BIT,
+                            buffer.length * 2,
+                            AudioTrack.MODE_STATIC
+                    );
+                }
                 track.write(buffer, 0, buffer.length);
                 track.play();
                 Thread.sleep(durationMs + 40L);
@@ -1743,4 +1766,7 @@ public class MainActivity extends Activity {
         if (toneGenerator != null) {
             toneGenerator.release();
         }
-        super.onDestroy
+        super.onDestroy();
+    }
+}
+```
